@@ -250,8 +250,8 @@ function AuraUI:_buildHeader()
     local dot = make("Frame", { Parent = self.dragZone, Position = UDim2.new(0, 14, 0, (HH - 14) / 2), Size = UDim2.new(0, 6, 0, 14), BackgroundColor3 = C.mint, BorderSizePixel = 0 }, self.dragZone)
     corner(dot, 3)
     make("TextLabel", {
-        Parent = self.dragZone, Position = UDim2.new(0, 25, 0, (HH - 32) / 2), Size = UDim2.new(0, 70, 0, 32),
-        BackgroundTransparency = 1, Text = "AURA", TextColor3 = C.text, Font = Enum.Font.GothamBold,
+        Parent = self.dragZone, Position = UDim2.new(0, 25, 0, (HH - 32) / 2), Size = UDim2.new(0, 140, 0, 32),
+        BackgroundTransparency = 1, Text = "AURA · 刀刃球", TextColor3 = C.text, Font = Enum.Font.GothamBold,
         TextSize = 20, TextXAlignment = Enum.TextXAlignment.Left,
     }, self.dragZone)
 

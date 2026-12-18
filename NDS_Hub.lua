@@ -871,6 +871,21 @@ local ui = AuraUI.new({
   name = "NDS_AuraUI",
 })
 
+-- 主标题后缀：AURA 自然灾害模拟器
+do
+  local sub = Instance.new("TextLabel")
+  sub.Name = "TitleSuffix"
+  sub.Parent = ui.dragZone
+  sub.Position = UDim2.new(0, 86, 0, 13)
+  sub.Size = UDim2.new(0, 170, 0, 20)
+  sub.BackgroundTransparency = 1
+  sub.Text = "自然灾害模拟器"
+  sub.TextColor3 = AuraUI.colors.muted
+  sub.Font = Enum.Font.GothamBold
+  sub.TextSize = 12
+  sub.TextXAlignment = Enum.TextXAlignment.Left
+end
+
 -- ============================================================
 -- 通用工具
 -- ============================================================

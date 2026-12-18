@@ -29,7 +29,7 @@
 --   Aether Hub（MIT）、Sky Hub、Redz Hub、Vynixius、Vynixius-Scripts、
 --   Griffin(idonthaveoneatm)、Kytherion Hub、UltimateSkidder59、lynxwoo、
 --   robloxscripter109、Tokyo X、Doggue Hub、117、Stratxgy、VapeVoidware、
---   saninarchawee、Sander Hub、g3st1
+--   saninarchawee、Sander Hub、g3st1、辞 · AURA（飞行面板）
 -- ============================================================
 
 local Players = game:GetService("Players")
@@ -180,9 +180,10 @@ local CATALOG = {
       descEn = "Outlines other players with Highlight instances, no external assets.",
       tags = { "视觉", "ESP" }, by = "Aether Hub", url = AETHER .. "esp.lua" },
     { id = "u_fly", game = "universal", title = "飞行", titleEn = "Fly",
-      desc = "基础速度飞行，按 F 键开关。",
-      descEn = "Basic velocity flight, toggled with the F key.",
-      tags = { "移动", "飞行" }, by = "Aether Hub", url = AETHER .. "fly.lua" },
+      desc = "AURA 飞行面板：飞行总开关、速度层数、上限速度与按住升降。",
+      descEn = "AURA fly panel: master toggle, speed layers, max speed and hold-to-lift controls.",
+      tags = { "移动", "飞行" }, by = "辞 · AURA",
+      url = "https://raw.githubusercontent.com/shuangzuishuai/Aura-sciptr/refs/heads/main/Fly_AuraUI.lua" },
     { id = "u_antiafk", game = "universal", title = "防挂机", titleEn = "Anti-AFK",
       desc = "空闲时发送轻量输入脉冲，保持会话在线。",
       descEn = "Sends a light input pulse when the client idles.",

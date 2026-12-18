@@ -1,11 +1,11 @@
 -- ============================================================
 -- MM2_Hub.lua · Murder Mystery 2 (PlaceId 142823291) 身份透视面板
--- 界面：读取同目录 AURA_UI.lua（AURA v1.0，作者：辞）
+-- 界面：内置 AURA_UI（AURA v1.0，作者：辞）
 -- 数据源：Remotes.Gameplay.RoundStart / PlayerDataChanged / GetCurrentPlayerData
 --   RoundStart 事件第 2 个参数就是全服玩家身份表（Role / Dead / Killed / Perk …），
 --   所以每局一开始即可实时知道谁是凶手、谁是警长、谁是平民。
 -- 功能：角色 ESP（方框 / 名字 / 身份 / 距离 / 连线）、凶手高亮、实时身份播报与名单
--- 用法：loadstring(readfile("MM2_Hub.lua"), "=MM2_Hub")()
+-- 用法：用执行器直接运行本文件（单文件自包含）
 -- ============================================================
 
 local Players = game:GetService("Players")
@@ -22,24 +22,777 @@ if oldSession and oldSession.cleanup then pcall(oldSession.cleanup) end
 local oldMon = getgenv and getgenv().__MM2_MON
 if oldMon then pcall(function() oldMon.stop = true end) end
 
--- ---------- 加载 AURA_UI.lua ----------
-local AuraUI
-do
-  local ok, src = pcall(readfile, "AURA_UI.lua")
-  if not ok or type(src) ~= "string" then
-    ok, src = pcall(readfile, "C:\\Users\\35577\\Desktop\\AURA_UI.lua")
-  end
-  if not ok or type(src) ~= "string" then
-    error("[MM2] 读不到 AURA_UI.lua: " .. tostring(src))
-  end
-  local fn, err = loadstring(src, "=AURA_UI")
-  if not fn then error("[MM2] AURA_UI 编译失败: " .. tostring(err)) end
-  local ok2, res = pcall(fn)
-  if not ok2 or type(res) ~= "table" then
-    error("[MM2] AURA_UI 加载失败: " .. tostring(res))
-  end
-  AuraUI = res
+-- ---------- 内置 AURA UI（原 AURA_UI.lua 全文内嵌，单文件运行，不依赖 readfile） ----------
+local AuraUI = (function()
+-- ============================================================
+-- AURA UI v1.0 · 紧凑滑动版通用界面源码
+-- 作者：辞
+-- 特点：
+--   · 小面板 460×320，脚本中心式布局：顶部标题栏 + 左侧导航栏 + 右侧纵向滚动卡片
+--   · 标题栏：AURA 标识居左，在线人数胶囊与最小化/关闭按钮居右
+--   · 左侧导航栏：菱形图标条目（主页/设置），底部作者头像与署名
+--   · 右侧内容区：纵向 ScrollingFrame，卡片自上而下堆叠滚动，留白不变
+--   · 整块空白区域都可拖动窗口（标题、卡片空白、文字、窗口背景）；
+--     PC 端卡片 Active=true 接管空白处拖动，触屏端点标题拖动以免影响滑动
+--   · 折叠为 AURA 标志：可拖动、松手固定、单击展开、不再自动移动
+--   · 设置页：语言（中/英实时切换）、关于（版本/作者/平台）、小字说明
+--   · 适配安卓 / PC 注入器：优先 gethui()，回退 PlayerGui；鼠标+触摸双输入；
+--     UIScale 按视口自适应并限制在屏幕内
+-- ============================================================
+-- 用法（以后照 AURA 风格做脚本可直接套用）：
+--
+--   AURA UI 已内嵌于本文件，无需再读取 AURA_UI.lua
+--   local ui = AuraUI.new({
+--       version = "AURA v1.0",
+--       author  = "辞",
+--       game    = "Roblox",
+--       lang    = "zh",
+--       config  = { esp = true, fov = 25 },            -- 任意配置表
+--       strings = { zh = { chipEsp = "ESP 总开关" }, en = { chipEsp = "ESP" } },
+--       onToggle = function(key, value) end,
+--   })
+--   local card = ui:card(ui.homeFrame, 340, 1, "small_key", "title_key")
+--   ui:chip(card, 14, 54, 96, "esp", "chipEsp")
+--   ui:slider(card, 14, 90, 146, "fov", 5, 90, 1, function(v) return v.."°" end, "slFov")
+--   ui:button(card, 14, 120, 100, 28, "btnKey", true, function() end)
+--   ui:stat(card, 14, 100, "rowGun")            --> 返回 value TextLabel
+--   ui:setLang("en") / ui:setPage("settings") / ui:setPage("home")
+--   ui:minimize() / ui:expand() / ui:refreshStatus() / ui:destroy()
+--
+-- 组件清单：
+--   ui:card(pageFrame, width, order, labelKey?, titleKey?)  -> Frame（自动绑定整块空白区拖动）
+--   ui:smallLabel(parent, key) / ui:titleLabel(parent, key)
+--   ui:label(parent, x, y, w, h, key, props)                -> 绑定词条的 TextLabel
+--   ui:chip(parent, x, y, w, key, labelKey, onChanged?)     -> 开关胶囊（读写 ui.cfg[key]）
+--   ui:button(parent, x, y, w, h, labelKey, dark?, onClick?)
+--   ui:slider(parent, x, y, w, key, min, max, step, fmt?, labelKey)
+--   ui:stat(parent, x, y, labelKey)                          -> 状态小格：标签 + 值
+--   ui:aboutRow(parent, y, labelKey, valueText, accent?)
+--   ui:bindText(obj, key) / ui:_t(key)
+--   ui:setLang("zh"|"en") / ui:setPage("home"|"settings") / ui:refreshNav(instant?)
+--   ui:minimize() / ui:expand() / ui:applyResponsive() / ui:refreshStatus() / ui:destroy()
+-- ============================================================
+local Players = game:GetService("Players")
+local UIS = game:GetService("UserInputService")
+local TweenService = game:GetService("TweenService")
+local WS = game:GetService("Workspace")
+local LP = Players.LocalPlayer
+
+local AuraUI = {}
+AuraUI.__index = AuraUI
+
+local C = {
+    bg = Color3.fromRGB(246, 245, 241),
+    card = Color3.fromRGB(255, 255, 255),
+    border = Color3.fromRGB(229, 228, 222),
+    soft = Color3.fromRGB(240, 239, 234),
+    text = Color3.fromRGB(20, 22, 26),
+    muted = Color3.fromRGB(132, 136, 145),
+    faint = Color3.fromRGB(168, 171, 178),
+    dark = Color3.fromRGB(21, 23, 28),
+    darkHover = Color3.fromRGB(37, 40, 48),
+    mint = Color3.fromRGB(72, 205, 130),
+    mintSoft = Color3.fromRGB(223, 247, 233),
+    red = Color3.fromRGB(224, 86, 86),
+}
+AuraUI.colors = C
+
+local DEFAULT_STRINGS = {
+    zh = {
+        navHome = "主页", navSettings = "设置",
+        settingsLabel = "SETTINGS · 设置", settingsTitle = "设置",
+        langLabel = "语言", langHint = "界面文案即时切换",
+        langZh = "中文", langEn = "English",
+        aboutLabel = "ABOUT · 关于", aboutTitle = "关于",
+        rowVersion = "版本", rowAuthor = "作者", rowGame = "平台",
+        notesLabel = "NOTES · 小字", notesTitle = "小字",
+        notesText = "客户端叠加层 · 仅本地测试\n作者：辞 · AURA v1.0",
+        onlineShort = "%d 在线",
+    },
+    en = {
+        navHome = "Home", navSettings = "Settings",
+        settingsLabel = "SETTINGS", settingsTitle = "Settings",
+        langLabel = "Language", langHint = "UI text switches instantly",
+        langZh = "中文", langEn = "English",
+        aboutLabel = "ABOUT", aboutTitle = "About",
+        rowVersion = "Version", rowAuthor = "Author", rowGame = "Platform",
+        notesLabel = "NOTES", notesTitle = "Notes",
+        notesText = "Client overlay · local testing only\nAuthor: 辞 · AURA v1.0",
+        onlineShort = "%d online",
+    },
+}
+
+local function make(className, props, parent)
+    local obj = Instance.new(className)
+    for k, v in pairs(props or {}) do obj[k] = v end
+    if parent then obj.Parent = parent end
+    return obj
 end
+local function corner(obj, r)
+    local c = Instance.new("UICorner")
+    c.CornerRadius = UDim.new(0, r or 12)
+    c.Parent = obj
+    return c
+end
+local function stroke(obj, color, thickness)
+    local s = Instance.new("UIStroke")
+    s.Color = color or C.border
+    s.Thickness = thickness or 1
+    s.Parent = obj
+    return s
+end
+
+-- ============================================================
+-- 构造
+-- ============================================================
+function AuraUI.new(opts)
+    opts = opts or {}
+    local self = setmetatable({}, AuraUI)
+    self.cfg = opts.config or {}
+    self.state = {
+        stop = false, collapsed = false,
+        lang = (opts.lang == "en") and "en" or "zh", page = "home",
+        logoPos = nil, winPos = nil, vp = nil, scale = 1,
+    }
+    self.conns, self.textBinds, self.chips, self.sliders, self.langChips, self.cards = {}, {}, {}, {}, {}, {}
+    self.HEADER_H, self.SIDEBAR_W = 46, 104
+    self.W, self.H = opts.width or 460, opts.height or 320
+    self.CARD_W, self.CARD_H = opts.cardWidth or 340, opts.cardHeight or 214
+    self.LOGO_W, self.LOGO_H = 84, 34
+    self.version = opts.version or "AURA v1.0"
+    self.author = opts.author or "辞"
+    self.game = opts.game or "Roblox"
+    self.onToggle = opts.onToggle
+    self.name = opts.name or "AuraV1UI"
+
+    self.T = {}
+    for _, code in ipairs({ "zh", "en" }) do
+        local t = {}
+        for k, v in pairs(DEFAULT_STRINGS[code]) do t[k] = v end
+        for k, v in pairs(DEFAULT_STRINGS.zh) do if t[k] == nil then t[k] = v end end
+        if opts.strings and opts.strings[code] then
+            for k, v in pairs(opts.strings[code]) do t[k] = v end
+        end
+        t.versionVal, t.authorVal, t.gameVal = self.version, self.author, self.game
+        self.T[code] = t
+    end
+
+    self:_buildScreen()
+    self:_buildHeader()
+    self:_buildSidebar()
+    self:_buildScrollers()
+    self:_buildSettings()
+    self:_buildLogo()
+    self:_bindDrag()
+    self:applyResponsive()
+    self:setPage("home", true)
+    self:setLang(self.state.lang)
+    return self
+end
+
+function AuraUI:_t(key)
+    local t = self.T[self.state.lang]
+    return (t and t[key]) or self.T.zh[key] or tostring(key)
+end
+
+-- 跨端/跨注入器：优先 gethui()，回退 PlayerGui
+local function getGuiParent()
+    local ok, h = pcall(function()
+        if type(gethui) == "function" then return gethui() end
+        return nil
+    end)
+    if ok and h then return h end
+    return LP:WaitForChild("PlayerGui", 10)
+end
+
+function AuraUI:_buildScreen()
+    local parent = getGuiParent()
+    for _, p in ipairs({ parent, LP:FindFirstChild("PlayerGui") }) do
+        if p then
+            for _, old in ipairs(p:GetChildren()) do
+                if old.Name == self.name or old.Name == "AuraV2UI" then old:Destroy() end
+            end
+        end
+    end
+    self.screen = make("ScreenGui", {
+        Name = self.name, ResetOnSpawn = false, IgnoreGuiInset = true,
+        ZIndexBehavior = Enum.ZIndexBehavior.Sibling, DisplayOrder = 9999,
+    }, parent)
+    pcall(function() if type(protectgui) == "function" then protectgui(self.screen) end end)
+    local W, H = self.W, self.H
+    self.window = make("Frame", {
+        Name = "Window", Parent = self.screen, Size = UDim2.new(0, W, 0, H),
+        Position = UDim2.new(0, 40, 0, 40), BackgroundColor3 = C.bg, BorderSizePixel = 0,
+        ClipsDescendants = true, Active = true,
+    }, self.screen)
+    corner(self.window, 16)
+    stroke(self.window, C.border, 1)
+    self.uiScale = Instance.new("UIScale")
+    self.uiScale.Scale = 1
+    self.uiScale.Parent = self.window
+end
+
+function AuraUI:bindText(obj, key)
+    table.insert(self.textBinds, { obj = obj, key = key })
+    obj.Text = self:_t(key)
+    return obj
+end
+
+function AuraUI:_buildHeader()
+    local W, HH = self.W, self.HEADER_H
+    self.header = make("Frame", { Parent = self.window, Size = UDim2.new(1, 0, 0, HH), BackgroundTransparency = 1, BorderSizePixel = 0, Active = true }, self.window)
+    -- 标题栏（可拖）
+    self.dragZone = make("Frame", {
+        Name = "DragZone", Parent = self.header, Position = UDim2.new(0, 0, 0, 0), Size = UDim2.new(0, W - 190, 0, HH),
+        BackgroundTransparency = 1, BorderSizePixel = 0, Active = true,
+    }, self.header)
+    local dot = make("Frame", { Parent = self.dragZone, Position = UDim2.new(0, 14, 0, (HH - 14) / 2), Size = UDim2.new(0, 6, 0, 14), BackgroundColor3 = C.mint, BorderSizePixel = 0 }, self.dragZone)
+    corner(dot, 3)
+    make("TextLabel", {
+        Parent = self.dragZone, Position = UDim2.new(0, 25, 0, (HH - 32) / 2), Size = UDim2.new(0, 70, 0, 32),
+        BackgroundTransparency = 1, Text = "AURA", TextColor3 = C.text, Font = Enum.Font.GothamBold,
+        TextSize = 20, TextXAlignment = Enum.TextXAlignment.Left,
+    }, self.dragZone)
+
+    -- 在线人数胶囊
+    local pill = make("Frame", { Parent = self.header, Position = UDim2.new(0, W - 14 - 52 - 6 - 10 - 96, 0, (HH - 22) / 2), Size = UDim2.new(0, 96, 0, 22), BackgroundColor3 = C.mintSoft, BorderSizePixel = 0 }, self.header)
+    corner(pill, 11)
+    local pdot = make("Frame", { Parent = pill, Position = UDim2.new(0, 8, 0.5, -2.5), Size = UDim2.new(0, 5, 0, 5), BackgroundColor3 = C.mint, BorderSizePixel = 0 }, pill)
+    corner(pdot, 2.5)
+    self.statePillLabel = make("TextLabel", {
+        Parent = pill, Position = UDim2.new(0, 17, 0, 0), Size = UDim2.new(1, -20, 1, 0),
+        BackgroundTransparency = 1, Text = "", TextColor3 = C.dark, Font = Enum.Font.GothamBold,
+        TextSize = 9, TextXAlignment = Enum.TextXAlignment.Left,
+    }, pill)
+
+    -- 右上角：最小化 / 关闭（均折叠为 AURA 标志，保留展开能力）
+    local function headBtn(x, text, onClick)
+        local b = make("TextButton", {
+            Parent = self.header, Position = UDim2.new(0, x, 0, (HH - 26) / 2), Size = UDim2.new(0, 26, 0, 26),
+            BackgroundColor3 = C.soft, BorderSizePixel = 0, AutoButtonColor = false, Text = text,
+            TextColor3 = C.muted, Font = Enum.Font.GothamBold, TextSize = 14,
+        }, self.header)
+        corner(b, 8)
+        stroke(b, C.border, 1)
+        b.MouseEnter:Connect(function() b.BackgroundColor3 = C.card end)
+        b.MouseLeave:Connect(function() b.BackgroundColor3 = C.soft end)
+        b.MouseButton1Click:Connect(function() if onClick then pcall(onClick) end end)
+        return b
+    end
+    self.closeBtn = headBtn(W - 14 - 26, "×", function() self:minimize() end)
+    self.collapseBtn = headBtn(W - 14 - 52 - 6, "–", function() self:minimize() end)
+
+    -- 标题栏底部分隔线
+    make("Frame", { Parent = self.header, Position = UDim2.new(0, 0, 1, -1), Size = UDim2.new(1, 0, 0, 1), BackgroundColor3 = C.border, BorderSizePixel = 0 }, self.header)
+end
+
+-- 左侧边栏：菱形图标 + 页面导航 + 底部作者信息
+function AuraUI:_buildSidebar()
+    local HH, SW, H = self.HEADER_H, self.SIDEBAR_W, self.H
+    self.sidebar = make("Frame", {
+        Name = "Sidebar", Parent = self.window, Position = UDim2.new(0, 0, 0, HH),
+        Size = UDim2.new(0, SW, 1, -HH), BackgroundTransparency = 1, BorderSizePixel = 0, Active = true,
+    }, self.window)
+    self.navItems = {}
+    local function navBtn(order, page, key)
+        local b = make("TextButton", {
+            Parent = self.sidebar, Position = UDim2.new(0, 4, 0, 10 + (order - 1) * 34), Size = UDim2.new(0, SW - 8, 0, 30),
+            BackgroundColor3 = C.soft, BackgroundTransparency = 1, BorderSizePixel = 0, AutoButtonColor = false, Text = "",
+        }, self.sidebar)
+        corner(b, 8)
+        local diamond = make("Frame", {
+            Parent = b, Position = UDim2.new(0, 15, 0.5, 0), Size = UDim2.new(0, 9, 0, 9),
+            AnchorPoint = Vector2.new(0.5, 0.5), Rotation = 45,
+            BackgroundColor3 = C.soft, BackgroundTransparency = 1, BorderSizePixel = 0,
+        }, b)
+        local ds = stroke(diamond, C.faint, 1.2)
+        local l = make("TextLabel", {
+            Parent = b, Position = UDim2.new(0, 28, 0, 0), Size = UDim2.new(1, -32, 1, 0),
+            BackgroundTransparency = 1, Text = "", TextColor3 = C.muted, Font = Enum.Font.GothamBold,
+            TextSize = 11, TextXAlignment = Enum.TextXAlignment.Left,
+        }, b)
+        self:bindText(l, key)
+        b.MouseEnter:Connect(function()
+            if self.state.page ~= page then l.TextColor3 = C.text end
+        end)
+        b.MouseLeave:Connect(function() self:refreshNav(true) end)
+        table.insert(self.navItems, { btn = b, diamond = diamond, stroke = ds, label = l, key = page })
+        return b, l
+    end
+    self.navHome, self.navHomeLabel = navBtn(1, "home", "navHome")
+    self.navSettings, self.navSettingsLabel = navBtn(2, "settings", "navSettings")
+    self.navHome.MouseButton1Click:Connect(function() self:setPage("home") end)
+    self.navSettings.MouseButton1Click:Connect(function() self:setPage("settings") end)
+
+    -- 边栏底线
+    make("Frame", { Parent = self.sidebar, Position = UDim2.new(1, -1, 0, 0), Size = UDim2.new(0, 1, 1, 0), BackgroundColor3 = C.border, BorderSizePixel = 0 }, self.sidebar)
+
+    -- 底部作者信息
+    local profile = make("Frame", {
+        Parent = self.sidebar, Position = UDim2.new(0, 0, 1, -52), Size = UDim2.new(1, -1, 0, 46),
+        BackgroundTransparency = 1, BorderSizePixel = 0, Active = true,
+    }, self.sidebar)
+    self.profile = profile
+    make("Frame", { Parent = profile, Position = UDim2.new(0, 0, 0, 0), Size = UDim2.new(1, -10, 0, 1), BackgroundColor3 = C.border, BorderSizePixel = 0 }, profile)
+    local avatar = make("Frame", {
+        Parent = profile, Position = UDim2.new(0, 12, 0.5, -12), Size = UDim2.new(0, 24, 0, 24),
+        BackgroundColor3 = C.dark, BorderSizePixel = 0,
+    }, profile)
+    corner(avatar, 12)
+    make("TextLabel", {
+        Parent = avatar, Position = UDim2.new(0, 0, 0, 0), Size = UDim2.new(1, 0, 1, 0),
+        BackgroundTransparency = 1, Text = "A", TextColor3 = C.card, Font = Enum.Font.GothamBold,
+        TextSize = 10, TextXAlignment = Enum.TextXAlignment.Center, TextYAlignment = Enum.TextYAlignment.Center,
+    }, avatar)
+    make("TextLabel", {
+        Parent = profile, Position = UDim2.new(0, 42, 0.5, -12), Size = UDim2.new(1, -48, 0, 24),
+        BackgroundTransparency = 1, Text = self.author, TextColor3 = C.text, Font = Enum.Font.GothamBold,
+        TextSize = 11, TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd,
+    }, profile)
+end
+
+function AuraUI:_newScroller(parent)
+    local HH, SW = self.HEADER_H, self.SIDEBAR_W
+    local sf = make("ScrollingFrame", {
+        Parent = parent, Position = UDim2.new(0, SW + 4, 0, HH + 6),
+        Size = UDim2.new(1, -(SW + 4 + 8), 1, -(HH + 6 + 10)),
+        BackgroundTransparency = 1, BorderSizePixel = 0, CanvasSize = UDim2.new(0, 0, 0, 0),
+        AutomaticCanvasSize = Enum.AutomaticSize.Y, ScrollingDirection = Enum.ScrollingDirection.Y,
+        ScrollBarThickness = 2, ScrollBarImageColor3 = C.border, ScrollBarImageTransparency = 0.2,
+        ClipsDescendants = true, ElasticBehavior = Enum.ElasticBehavior.WhenScrollable,
+    }, parent)
+    local layout = Instance.new("UIListLayout")
+    layout.FillDirection = Enum.FillDirection.Vertical
+    layout.Padding = UDim.new(0, 10)
+    layout.SortOrder = Enum.SortOrder.LayoutOrder
+    layout.HorizontalAlignment = Enum.HorizontalAlignment.Left
+    layout.Parent = sf
+    return sf
+end
+
+function AuraUI:_buildScrollers()
+    self.homeFrame = self:_newScroller(self.window)
+    self.settingsFrame = self:_newScroller(self.window)
+    self.settingsFrame.Visible = false
+end
+
+-- ============================================================
+-- 控件工厂
+-- ============================================================
+function AuraUI:label(parent, x, y, w, h, key, props)
+    props = props or {}
+    local l = make("TextLabel", {
+        Parent = parent, Position = UDim2.new(0, x, 0, y), Size = UDim2.new(0, w, 0, h),
+        BackgroundTransparency = 1, Text = "",
+        TextColor3 = props.Color or C.text,
+        Font = props.Bold and Enum.Font.GothamBold or Enum.Font.GothamMedium,
+        TextSize = props.Size or 11,
+        TextXAlignment = props.Align or Enum.TextXAlignment.Left,
+        TextYAlignment = props.Top and Enum.TextYAlignment.Top or Enum.TextYAlignment.Center,
+        TextWrapped = props.Wrap == true,
+        TextTruncate = props.Truncate and Enum.TextTruncate.AtEnd or Enum.TextTruncate.None,
+    }, parent)
+    return self:bindText(l, key)
+end
+
+function AuraUI:smallLabel(parent, x, key)
+    return self:label(parent, x or 14, 9, 200, 11, key, { Bold = true, Size = 9, Color = C.faint })
+end
+function AuraUI:titleLabel(parent, x, key)
+    return self:label(parent, x or 14, 20, 240, 26, key, { Bold = true, Size = 19, Color = C.text })
+end
+
+function AuraUI:card(parent, width, order, labelKey, titleKey)
+    local card = make("Frame", {
+        Parent = parent, LayoutOrder = order, Size = UDim2.new(0, width or self.CARD_W, 0, self.CARD_H),
+        BackgroundColor3 = C.card, BorderSizePixel = 0,
+        -- PC：卡片空白/文字区域可拖动整窗；触屏：False 以保留纵向滑动
+        Active = not UIS.TouchEnabled,
+    }, parent)
+    corner(card, 14)
+    stroke(card, C.border, 1)
+    if labelKey then self:smallLabel(card, 14, labelKey) end
+    if titleKey then self:titleLabel(card, 14, titleKey) end
+    card.InputBegan:Connect(function(input) self:_beginWinDrag(input) end)
+    table.insert(self.cards, card)
+    return card
+end
+
+function AuraUI:chip(parent, x, y, w, key, labelKey, onChanged)
+    local b = make("TextButton", {
+        Parent = parent, Position = UDim2.new(0, x, 0, y), Size = UDim2.new(0, w, 0, 26),
+        BackgroundColor3 = C.soft, BorderSizePixel = 0, AutoButtonColor = false,
+        Text = "", TextColor3 = C.muted, Font = Enum.Font.GothamBold, TextSize = 11, ClipsDescendants = true,
+    }, parent)
+    corner(b, 9)
+    local s = stroke(b, C.border, 1)
+    local self_ = self
+    local function refresh()
+        local on = self_.cfg[key]
+        b.Text = self_:_t(labelKey)
+        b.BackgroundColor3 = on and C.dark or C.soft
+        b.TextColor3 = on and C.card or C.muted
+        s.Color = on and C.dark or C.border
+    end
+    b.MouseButton1Click:Connect(function()
+        self_.cfg[key] = not self_.cfg[key]
+        refresh()
+        if onChanged then pcall(onChanged, self_.cfg[key]) end
+        if self_.onToggle then pcall(self_.onToggle, key, self_.cfg[key], self_) end
+    end)
+    self.chips[key] = { btn = b, refresh = refresh }
+    refresh()
+    return b
+end
+
+function AuraUI:button(parent, x, y, w, h, labelKey, dark, onClick)
+    local b = make("TextButton", {
+        Parent = parent, Position = UDim2.new(0, x, 0, y), Size = UDim2.new(0, w, 0, h),
+        BackgroundColor3 = dark and C.dark or C.soft, BorderSizePixel = 0, AutoButtonColor = false,
+        Text = "", TextColor3 = dark and C.card or C.text, Font = Enum.Font.GothamBold,
+        TextSize = 11, ClipsDescendants = true,
+    }, parent)
+    corner(b, 9)
+    stroke(b, dark and C.dark or C.border, 1)
+    self:bindText(b, labelKey)
+    b.MouseEnter:Connect(function() b.BackgroundColor3 = dark and C.darkHover or C.card end)
+    b.MouseLeave:Connect(function() b.BackgroundColor3 = dark and C.dark or C.soft end)
+    b.MouseButton1Click:Connect(function() if onClick then pcall(onClick) end end)
+    return b
+end
+
+function AuraUI:slider(parent, x, y, w, key, min, max, step, fmt, labelKey)
+    local self_ = self
+    local box = make("Frame", { Parent = parent, Position = UDim2.new(0, x, 0, y), Size = UDim2.new(0, w, 0, 38), BackgroundTransparency = 1, BorderSizePixel = 0 }, parent)
+    local lab = make("TextLabel", {
+        Parent = box, Position = UDim2.new(0, 0, 0, 0), Size = UDim2.new(0, w * 0.58, 0, 14),
+        BackgroundTransparency = 1, Text = "", TextColor3 = C.muted, Font = Enum.Font.GothamBold,
+        TextSize = 9, TextXAlignment = Enum.TextXAlignment.Left,
+    }, box)
+    table.insert(self.textBinds, { obj = lab, key = labelKey })
+    lab.Text = self:_t(labelKey)
+    local val = make("TextLabel", {
+        Parent = box, Position = UDim2.new(0, w * 0.42, 0, 0), Size = UDim2.new(0, w * 0.58, 0, 14),
+        BackgroundTransparency = 1, Text = "", TextColor3 = C.text, Font = Enum.Font.GothamBold,
+        TextSize = 10, TextXAlignment = Enum.TextXAlignment.Right,
+    }, box)
+    local track = make("Frame", { Parent = box, Position = UDim2.new(0, 0, 0, 20), Size = UDim2.new(1, 0, 0, 4), BackgroundColor3 = C.soft, BorderSizePixel = 0 }, box)
+    corner(track, 2)
+    local fill = make("Frame", { Parent = track, Position = UDim2.new(0, 0, 0, 0), Size = UDim2.new(0, 0, 1, 0), BackgroundColor3 = C.dark, BorderSizePixel = 0 }, track)
+    corner(fill, 2)
+    local knob = make("Frame", { Parent = box, Position = UDim2.new(0, 0, 0, 17), Size = UDim2.new(0, 10, 0, 10), BackgroundColor3 = C.dark, BorderSizePixel = 0 }, box)
+    corner(knob, 5)
+    local hit = make("Frame", { Parent = box, Position = UDim2.new(0, 0, 0, 10), Size = UDim2.new(1, 0, 0, 24), BackgroundTransparency = 1, BorderSizePixel = 0, Active = true }, box)
+    local function refresh()
+        local v = self_.cfg[key]
+        local frac = math.clamp((v - min) / (max - min), 0, 1)
+        fill.Size = UDim2.new(frac, 0, 1, 0)
+        knob.Position = UDim2.new(frac, -5, 0, 17)
+        val.Text = fmt and fmt(v) or tostring(v)
+    end
+    local dragging = false
+    local function applyX(px)
+        local ax = track.AbsolutePosition.X
+        local aw = track.AbsoluteSize.X
+        local frac = math.clamp((px - ax) / math.max(aw, 1), 0, 1)
+        local v = min + frac * (max - min)
+        if step and step > 0 then v = math.floor(v / step + 0.5) * step end
+        self_.cfg[key] = math.clamp(v, min, max)
+        refresh()
+    end
+    hit.InputBegan:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+            dragging = true
+            applyX(input.Position.X)
+        end
+    end)
+    self:_addConn(UIS.InputChanged:Connect(function(input)
+        if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+            applyX(input.Position.X)
+        end
+    end))
+    self:_addConn(UIS.InputEnded:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then dragging = false end
+    end))
+    refresh()
+    table.insert(self.sliders, { refresh = refresh })
+    return { refresh = refresh, box = box, label = lab, value = val }
+end
+
+function AuraUI:stat(parent, x, y, labelKey)
+    local l = make("TextLabel", {
+        Parent = parent, Position = UDim2.new(0, x, 0, y), Size = UDim2.new(0, 150, 0, 11),
+        BackgroundTransparency = 1, Text = "", TextColor3 = C.faint, Font = Enum.Font.GothamBold,
+        TextSize = 8, TextXAlignment = Enum.TextXAlignment.Left,
+    }, parent)
+    self:bindText(l, labelKey)
+    return make("TextLabel", {
+        Parent = parent, Position = UDim2.new(0, x, 0, y + 12), Size = UDim2.new(0, 150, 0, 18),
+        BackgroundTransparency = 1, Text = "—", TextColor3 = C.text, Font = Enum.Font.GothamBold,
+        TextSize = 12, TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd,
+    }, parent)
+end
+
+function AuraUI:aboutRow(parent, y, labelKey, valueText, accent)
+    self:label(parent, 14, y, 80, 22, labelKey, { Bold = false, Size = 10, Color = C.muted })
+    return make("TextLabel", {
+        Parent = parent, Position = UDim2.new(0, 100, 0, y), Size = UDim2.new(0, 226, 0, 22),
+        BackgroundTransparency = 1, Text = valueText, TextColor3 = accent or C.text,
+        Font = Enum.Font.GothamBold, TextSize = 11, TextXAlignment = Enum.TextXAlignment.Right,
+    }, parent)
+end
+
+function AuraUI:_buildSettings()
+    local cardLang = self:card(self.settingsFrame, self.CARD_W, 1, "settingsLabel", "settingsTitle")
+    self:label(cardLang, 14, 56, 120, 14, "langLabel", { Bold = true, Size = 10, Color = C.muted })
+    local self_ = self
+    local function langChip(x, w, code, labelKey)
+        local b = make("TextButton", {
+            Parent = cardLang, Position = UDim2.new(0, x, 0, 76), Size = UDim2.new(0, w, 0, 32),
+            BackgroundColor3 = C.soft, BorderSizePixel = 0, AutoButtonColor = false, Text = "",
+            TextColor3 = C.muted, Font = Enum.Font.GothamBold, TextSize = 12,
+        }, cardLang)
+        corner(b, 10)
+        local s = stroke(b, C.border, 1)
+        local function refresh()
+            local on = self_.state.lang == code
+            b.Text = (self_.T[code] and self_.T[code][labelKey]) or labelKey
+            b.BackgroundColor3 = on and C.dark or C.soft
+            b.TextColor3 = on and C.card or C.muted
+            s.Color = on and C.dark or C.border
+        end
+        b.MouseButton1Click:Connect(function()
+            if self_.state.lang ~= code then self_:setLang(code) end
+        end)
+        table.insert(self.langChips, { refresh = refresh })
+        refresh()
+        return b
+    end
+    langChip(14, 130, "zh", "langZh")
+    langChip(154, 130, "en", "langEn")
+    self:label(cardLang, 14, 122, 312, 14, "langHint", { Bold = false, Size = 9, Color = C.muted })
+
+    local cardAbout = self:card(self.settingsFrame, self.CARD_W, 2, "aboutLabel", "aboutTitle")
+    self.aboutRows = {
+        version = self:aboutRow(cardAbout, 64, "rowVersion", self.version, C.mint),
+        author = self:aboutRow(cardAbout, 94, "rowAuthor", self.author),
+        game = self:aboutRow(cardAbout, 124, "rowGame", self.game),
+    }
+    local cardNotes = self:card(self.settingsFrame, self.CARD_W, 3, "notesLabel", "notesTitle")
+    self.notesText = self:label(cardNotes, 14, 56, 312, 130, "notesText", { Bold = false, Size = 10, Color = C.muted, Wrap = true, Top = true })
+    make("TextLabel", {
+        Parent = cardNotes, Position = UDim2.new(0, 14, 0, 190), Size = UDim2.new(1, -28, 0, 14),
+        BackgroundTransparency = 1, Text = self.version, TextColor3 = C.faint,
+        Font = Enum.Font.GothamBold, TextSize = 9, TextXAlignment = Enum.TextXAlignment.Left,
+    }, cardNotes)
+end
+
+function AuraUI:_buildLogo()
+    local logo = make("Frame", {
+        Name = "AuraLogo", Parent = self.screen, Size = UDim2.new(0, self.LOGO_W, 0, self.LOGO_H),
+        Position = UDim2.new(0, 100, 0, 100), BackgroundColor3 = C.dark, BorderSizePixel = 0,
+        Visible = false, Active = true,
+    }, self.screen)
+    corner(logo, 17)
+    stroke(logo, C.mint, 1.2)
+    self.logoScale = Instance.new("UIScale")
+    self.logoScale.Scale = 1
+    self.logoScale.Parent = logo
+    local dot = make("Frame", { Parent = logo, Position = UDim2.new(0, 11, 0.5, -3), Size = UDim2.new(0, 6, 0, 6), BackgroundColor3 = C.mint, BorderSizePixel = 0 }, logo)
+    corner(dot, 3)
+    make("TextLabel", {
+        Parent = logo, Position = UDim2.new(0, 23, 0, 0), Size = UDim2.new(1, -23, 1, 0),
+        BackgroundTransparency = 1, Text = "AURA", TextColor3 = C.card, Font = Enum.Font.GothamBold,
+        TextSize = 12, TextXAlignment = Enum.TextXAlignment.Left,
+    }, logo)
+    self.logo = logo
+
+    local drag = { active = false, moved = false, startPos = Vector3.zero, origin = Vector2.zero }
+    self.logoDrag = drag
+    logo.InputBegan:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+            drag.active = true
+            drag.moved = false
+            drag.startPos = input.Position
+            drag.origin = self.state.logoPos or Vector2.new(logo.AbsolutePosition.X, logo.AbsolutePosition.Y)
+        end
+    end)
+    self:_addConn(UIS.InputChanged:Connect(function(input)
+        if not drag.active then return end
+        if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then
+            local delta = input.Position - drag.startPos
+            if delta.Magnitude > 6 then drag.moved = true end
+            if drag.moved then
+                self.state.logoPos = Vector2.new(drag.origin.X + delta.X, drag.origin.Y + delta.Y)
+                self:_clampLogo()
+            end
+        end
+    end))
+    self:_addConn(UIS.InputEnded:Connect(function(input)
+        if not drag.active then return end
+        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+            drag.active = false
+            if not drag.moved then self:expand() else self:_clampLogo() end
+        end
+    end))
+end
+
+-- ============================================================
+-- 整窗拖动：窗口背景 / 标题栏 / 标题 / 卡片空白区 均可拖
+-- ============================================================
+function AuraUI:_beginWinDrag(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+        self.winDrag = self.winDrag or { active = false, startPos = nil, origin = Vector2.zero }
+        self.winDrag.active = true
+        self.winDrag.startPos = input.Position
+        self.winDrag.origin = self.state.winPos or Vector2.new(self.window.AbsolutePosition.X, self.window.AbsolutePosition.Y)
+    end
+end
+
+function AuraUI:_bindDrag()
+    self.window.InputBegan:Connect(function(input) self:_beginWinDrag(input) end)
+    self.header.InputBegan:Connect(function(input) self:_beginWinDrag(input) end)
+    self.dragZone.InputBegan:Connect(function(input) self:_beginWinDrag(input) end)
+    self.sidebar.InputBegan:Connect(function(input) self:_beginWinDrag(input) end)
+    self.profile.InputBegan:Connect(function(input) self:_beginWinDrag(input) end)
+    for _, sf in ipairs({ self.homeFrame, self.settingsFrame }) do
+        sf.InputBegan:Connect(function(input)
+            if input.UserInputType == Enum.UserInputType.MouseButton1 then self:_beginWinDrag(input) end
+        end)
+    end
+    self:_addConn(UIS.InputChanged:Connect(function(input)
+        local d = self.winDrag
+        if not d or not d.active then return end
+        if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then
+            if input.UserInputType == Enum.UserInputType.MouseMovement and not UIS:IsMouseButtonPressed(Enum.UserInputType.MouseButton1) then
+                d.active = false
+                return
+            end
+            local delta = input.Position - d.startPos
+            self.state.winPos = Vector2.new(d.origin.X + delta.X, d.origin.Y + delta.Y)
+            self:_clampWindow()
+        end
+    end))
+    self:_addConn(UIS.InputEnded:Connect(function(input)
+        if self.winDrag and (input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch) then
+            self.winDrag.active = false
+        end
+    end))
+end
+
+function AuraUI:_addConn(c)
+    table.insert(self.conns, c)
+    return c
+end
+
+-- ============================================================
+-- 页面 / 语言 / 导航动画
+-- ============================================================
+function AuraUI:refreshNav(instant)
+    for _, item in ipairs(self.navItems) do
+        local active = self.state.page == item.key
+        item.label.TextColor3 = active and C.text or C.muted
+        item.diamond.BackgroundTransparency = active and 0 or 1
+        item.diamond.BackgroundColor3 = C.dark
+        item.stroke.Color = active and C.dark or C.faint
+        item.btn.BackgroundColor3 = C.soft
+        item.btn.BackgroundTransparency = active and 0 or 1
+    end
+end
+
+function AuraUI:setPage(page, instant)
+    self.state.page = (page == "settings") and "settings" or "home"
+    local home = self.state.page == "home"
+    self.homeFrame.Visible = home
+    self.settingsFrame.Visible = not home
+    self:refreshNav(instant)
+end
+
+function AuraUI:setLang(code)
+    self.state.lang = (code == "en") and "en" or "zh"
+    for _, b in ipairs(self.textBinds) do b.obj.Text = self:_t(b.key) end
+    for _, c in pairs(self.chips) do c.refresh() end
+    for _, s in ipairs(self.sliders) do s.refresh() end
+    for _, lc in ipairs(self.langChips) do lc.refresh() end
+    self.aboutRows.version.Text = self:_t("versionVal")
+    self.aboutRows.author.Text = self:_t("authorVal")
+    self.aboutRows.game.Text = self:_t("gameVal")
+    self:refreshNav(true)
+    self:refreshStatus()
+end
+
+-- ============================================================
+-- 响应式（安卓 / PC）
+-- ============================================================
+function AuraUI:_viewportSize()
+    local cam = WS.CurrentCamera
+    if cam then return cam.ViewportSize end
+    return Vector2.new(1920, 1080)
+end
+function AuraUI:_clampWindow()
+    local vp = self.state.vp or self:_viewportSize()
+    local sc = self.state.scale or 1
+    local p = self.state.winPos or Vector2.new(0, 0)
+    local x = math.clamp(p.X, 0, math.max(0, vp.X - self.W * sc))
+    local y = math.clamp(p.Y, 0, math.max(0, vp.Y - self.H * sc))
+    self.state.winPos = Vector2.new(x, y)
+    self.window.Position = UDim2.new(0, x, 0, y)
+end
+function AuraUI:_clampLogo()
+    local vp = self.state.vp or self:_viewportSize()
+    local sc = self.state.scale or 1
+    local p = self.state.logoPos or Vector2.new(0, 0)
+    local x = math.clamp(p.X, 2, math.max(2, vp.X - self.LOGO_W * sc - 2))
+    local y = math.clamp(p.Y, 2, math.max(2, vp.Y - self.LOGO_H * sc - 2))
+    self.state.logoPos = Vector2.new(x, y)
+    self.logo.Position = UDim2.new(0, x, 0, y)
+end
+function AuraUI:applyResponsive()
+    local vp = self:_viewportSize()
+    self.state.vp = vp
+    local sc = math.clamp(math.min(vp.X / (self.W + 36), vp.Y / (self.H + 32)), 0.62, 1)
+    self.state.scale = sc
+    self.uiScale.Scale = sc
+    self.logoScale.Scale = sc
+    if not self.state.winPos then
+        self.state.winPos = Vector2.new((vp.X - self.W * sc) / 2, (vp.Y - self.H * sc) / 2)
+    end
+    self:_clampWindow()
+    if self.state.logoPos then self:_clampLogo() end
+end
+
+function AuraUI:minimize()
+    self.state.collapsed = true
+    self.window.Visible = false
+    self.logo.Visible = true
+    if not self.state.logoPos then
+        local vp = self.state.vp or self:_viewportSize()
+        local sc = self.state.scale or 1
+        self.state.logoPos = Vector2.new(vp.X - self.LOGO_W * sc - 16, 16)
+    end
+    self:_clampLogo()
+end
+
+function AuraUI:expand()
+    self.state.collapsed = false
+    self.logo.Visible = false
+    self.window.Visible = true
+end
+
+function AuraUI:refreshStatus()
+    self.statePillLabel.Text = string.format(self:_t("onlineShort"), #Players:GetPlayers())
+end
+
+function AuraUI:destroy()
+    if self.state.stop then return end
+    self.state.stop = true
+    for _, c in ipairs(self.conns) do pcall(function() c:Disconnect() end) end
+    table.clear(self.conns)
+    pcall(function() self.screen:Destroy() end)
+end
+
+return AuraUI
+end)()
 
 local DrawingLib = (getgenv and getgenv().Drawing) or Drawing
 
